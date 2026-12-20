@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:ads="http://android.com"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/bg_dark"
@@ -68,7 +67,7 @@
         android:id="@+id/bottomStatus"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_above="@id/adView"
+        android:layout_above="@id/adContainer"
         android:orientation="vertical"
         android:gravity="center"
         android:paddingVertical="6dp">
@@ -77,7 +76,7 @@
             android:id="@+id/tvMessage"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            :text="रास्ता खींचना शुरू करें..."
+            android:text="रास्ता खींचना शुरू करें..."
             android:textColor="#94A3B8"
             android:textSize="15sp"
             android:textStyle="bold"
@@ -95,12 +94,10 @@
             android:visibility="invisible" />
     </LinearLayout>
 
-    <com.google.android.gms.ads.AdView
-        android:id="@+id/adView"
+    <FrameLayout
+        android:id="@+id/adContainer"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_alignParentBottom="true"
-        ads:adSize="BANNER"
-        ads:adUnitId="ca-app-pub-2409721516385584/5770524667" />
+        android:layout_alignParentBottom="true" />
 
 </RelativeLayout>
