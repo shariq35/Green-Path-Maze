@@ -8,6 +8,7 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.view.View
 import android.widget.Button
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -27,67 +28,78 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_main)
+        try {
+            setContentView(R.layout.activity_main)
 
-        mazeGameView = findViewById(R.id.mazeGameView)
-        tvLevel = findViewById(R.id.tvLevel)
-        tvMessage = findViewById(R.id.tvMessage)
-        btnAction = findViewById(R.id.btnAction)
-        btnSound = findViewById(R.id.btnSound)
+            mazeGameView = findViewById(R.id.mazeGameView)
+            tvLevel = findViewById(R.id.tvLevel)
+            tvMessage = findViewById(R.id.tvMessage)
+            btnAction = findViewById(R.id.btnAction)
+            btnSound = findViewById(R.id.btnSound)
 
-        setupLevel(currentLevel)
-        soundManager.startBackgroundMusic()
+            setupLevel(currentLevel)
+            soundManager.startBackgroundMusic()
 
-        btnSound.setOnClickListener {
-            soundManager.isSoundEnabled = !soundManager.isSoundEnabled
-            if (soundManager.isSoundEnabled) {
-                btnSound.text = "🔊 Music: ON"
-                soundManager.startBackgroundMusic()
-            } else {
-                btnSound.text = "🔇 Music: OFF"
-                soundManager.stopBackgroundMusic()
-            }
-        }
-
-        btnAction.setOnClickListener {
-            if (isLevelFailed) {
-                showAdAndRetry()
-            } else {
-                currentLevel++
-                setupLevel(currentLevel)
-            }
-        }
-
-        mazeGameView.listener = object : MazeGameView.GameListener {
-            override fun onStepMove() {
-                soundManager.playStepTone()
+            btnSound.setOnClickListener {
+                soundManager.isSoundEnabled = !soundManager.isSoundEnabled
+                if (soundManager.isSoundEnabled) {
+                    btnSound.text = "🔊 Music: ON"
+                    soundManager.startBackgroundMusic()
+                } else {
+                    btnSound.text = "🔇 Music: OFF"
+                    soundManager.stopBackgroundMusic()
+                }
             }
 
-            override fun onGameCrash() {
-                isLevelFailed = true
-                failCountForAd++
-                soundManager.playCrashTone()
-                vibratePhone()
-
-                tvMessage.text = "❌ रास्ता बंद है या दीवार से टकरा गए!"
-                tvMessage.setTextColor(Color.parseColor("#EF4444"))
-
-                btnAction.text = "🔄 Try Again"
-                btnAction.setBackgroundColor(Color.parseColor("#EF4444"))
-                btnAction.visibility = View.VISIBLE
+            btnAction.setOnClickListener {
+                if (isLevelFailed) {
+                    showAdAndRetry()
+                } else {
+                    currentLevel++
+                    setupLevel(currentLevel)
+                }
             }
 
-            override fun onGameWin() {
-                isLevelFailed = false
-                soundManager.playWinTone()
+            mazeGameView.listener = object : MazeGameView.GameListener {
+                override fun onStepMove() {
+                    soundManager.playStepTone()
+                }
 
-                tvMessage.text = "🎉 शानदार! आपने सही मुंह से रास्ता निकाल लिया!"
-                tvMessage.setTextColor(Color.parseColor("#22C55E"))
+                override fun onGameCrash() {
+                    isLevelFailed = true
+                    failCountForAd++
+                    soundManager.playCrashTone()
+                    vibratePhone()
 
-                btnAction.text = "Next Level ➡️"
-                btnAction.setBackgroundColor(Color.parseColor("#22C55E"))
-                btnAction.visibility = View.VISIBLE
+                    tvMessage.text = "❌ रास्ता बंद है या दीवार से टकरा गए!"
+                    tvMessage.setTextColor(Color.parseColor("#EF4444"))
+
+                    btnAction.text = "🔄 Try Again"
+                    btnAction.setBackgroundColor(Color.parseColor("#EF4444"))
+                    btnAction.visibility = View.VISIBLE
+                }
+
+                override fun onGameWin() {
+                    isLevelFailed = false
+                    soundManager.playWinTone()
+
+                    tvMessage.text = "🎉 शानदार! आपने सही मुंह से रास्ता निकाल लिया!"
+                    tvMessage.setTextColor(Color.parseColor("#22C55E"))
+
+                    btnAction.text = "Next Level ➡️"
+                    btnAction.setBackgroundColor(Color.parseColor("#22C55E"))
+                    btnAction.visibility = View.VISIBLE
+                }
             }
+        } catch (e: Throwable) {
+            val scroll = ScrollView(this)
+            val tv = TextView(this).apply {
+                text = "App Error:\n\n${e.stackTraceToString()}"
+                setTextColor(Color.RED)
+                setPadding(32, 32, 32, 32)
+            }
+            scroll.addView(tv)
+            setContentView(scroll)
         }
     }
 
@@ -115,13 +127,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun vibratePhone() {
-        val vibrator = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            vibrator?.vibrate(VibrationEffect.createOneShot(180, VibrationEffect.DEFAULT_AMPLITUDE))
-        } else {
-            @Suppress("DEPRECATION")
-            vibrator?.vibrate(180)
-        }
+        try {
+            val vibrator = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vibrator?.vibrate(VibrationEffect.createOneShot(180, VibrationEffect.DEFAULT_AMPLITUDE))
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator?.vibrate(180)
+            }
+        } catch (_: Throwable) {}
     }
 
     override fun onPause() {
