@@ -8,10 +8,12 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.view.View
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import com.google.android.gms.ads.AdRequest
+import com.google.android.gms.ads.AdSize
 import com.google.android.gms.ads.AdView
 import com.google.android.gms.ads.FullScreenContentCallback
 import com.google.android.gms.ads.LoadAdError
@@ -27,7 +29,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnAction: Button
     private lateinit var btnSound: Button
     private lateinit var btnReset: Button
-    private lateinit var adView: AdView
+    private var adView: AdView? = null
 
     private val soundManager = SoundManager()
     private var currentLevel = 1
@@ -35,6 +37,7 @@ class MainActivity : AppCompatActivity() {
     private var failCountForAd = 0
     private var mInterstitialAd: InterstitialAd? = null
 
+    private val BANNER_AD_ID = "ca-app-pub-2409721516385584/5770524667"
     private val INTERSTITIAL_AD_ID = "ca-app-pub-2409721516385584/3517088381"
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -51,10 +54,18 @@ class MainActivity : AppCompatActivity() {
             btnAction = findViewById(R.id.btnAction)
             btnSound = findViewById(R.id.btnSound)
             btnReset = findViewById(R.id.btnReset)
-            adView = findViewById(R.id.adView)
+            val adContainer = findViewById<FrameLayout>(R.id.adContainer)
 
             MobileAds.initialize(this) {}
-            adView.loadAd(AdRequest.Builder().build())
+
+            // कोड के अंदर से सुरक्षित तरीके से Banner Ad सेट और लोड करें
+            adView = AdView(this).apply {
+                setAdSize(AdSize.BANNER)
+                adUnitId = BANNER_AD_ID
+            }
+            adContainer.addView(adView)
+            adView?.loadAd(AdRequest.Builder().build())
+
             loadInterstitialAd()
 
             setupLevel(currentLevel)
@@ -185,20 +196,20 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
-        adView.pause()
+        adView?.pause()
         soundManager.stopBackgroundMusic()
     }
 
     override fun onResume() {
         super.onResume()
-        adView.resume()
+        adView?.resume()
         if (soundManager.isSoundEnabled) {
             soundManager.startBackgroundMusic()
         }
     }
 
     override fun onDestroy() {
-        adView.destroy()
+        adView?.destroy()
         super.onDestroy()
         soundManager.release()
     }
