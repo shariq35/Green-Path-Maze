@@ -10,8 +10,14 @@ import android.view.View
 import android.widget.Button
 import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import com.google.android.gms.ads.AdRequest
+import com.google.android.gms.ads.AdView
+import com.google.android.gms.ads.FullScreenContentCallback
+import com.google.android.gms.ads.LoadAdError
+import com.google.android.gms.ads.MobileAds
+import com.google.android.gms.ads.interstitial.InterstitialAd
+import com.google.android.gms.ads.interstitial.InterstitialAdLoadCallback
 
 class MainActivity : AppCompatActivity() {
 
@@ -20,33 +26,51 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvMessage: TextView
     private lateinit var btnAction: Button
     private lateinit var btnSound: Button
+    private lateinit var btnReset: Button
+    private lateinit var adView: AdView
 
     private val soundManager = SoundManager()
     private var currentLevel = 1
     private var isLevelFailed = false
     private var failCountForAd = 0
+    private var mInterstitialAd: InterstitialAd? = null
+
+    private val INTERSTITIAL_AD_ID = "ca-app-pub-2409721516385584/3517088381"
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         try {
             setContentView(R.layout.activity_main)
 
+            val prefs = getSharedPreferences("GreenPathMazePrefs", Context.MODE_PRIVATE)
+            currentLevel = prefs.getInt("saved_level", 1)
+
             mazeGameView = findViewById(R.id.mazeGameView)
             tvLevel = findViewById(R.id.tvLevel)
             tvMessage = findViewById(R.id.tvMessage)
             btnAction = findViewById(R.id.btnAction)
             btnSound = findViewById(R.id.btnSound)
+            btnReset = findViewById(R.id.btnReset)
+            adView = findViewById(R.id.adView)
+
+            MobileAds.initialize(this) {}
+            adView.loadAd(AdRequest.Builder().build())
+            loadInterstitialAd()
 
             setupLevel(currentLevel)
             soundManager.startBackgroundMusic()
 
+            btnReset.setOnClickListener {
+                setupLevel(currentLevel)
+            }
+
             btnSound.setOnClickListener {
                 soundManager.isSoundEnabled = !soundManager.isSoundEnabled
                 if (soundManager.isSoundEnabled) {
-                    btnSound.text = "🔊 Music: ON"
+                    btnSound.text = "🔊 ON"
                     soundManager.startBackgroundMusic()
                 } else {
-                    btnSound.text = "🔇 Music: OFF"
+                    btnSound.text = "🔇 OFF"
                     soundManager.stopBackgroundMusic()
                 }
             }
@@ -56,6 +80,7 @@ class MainActivity : AppCompatActivity() {
                     showAdAndRetry()
                 } else {
                     currentLevel++
+                    prefs.edit().putInt("saved_level", currentLevel).apply()
                     setupLevel(currentLevel)
                 }
             }
@@ -103,27 +128,47 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun loadInterstitialAd() {
+        val adRequest = AdRequest.Builder().build()
+        InterstitialAd.load(this, INTERSTITIAL_AD_ID, adRequest, object : InterstitialAdLoadCallback() {
+            override fun onAdLoaded(interstitialAd: InterstitialAd) {
+                mInterstitialAd = interstitialAd
+            }
+            override fun onAdFailedToLoad(adError: LoadAdError) {
+                mInterstitialAd = null
+            }
+        })
+    }
+
+    private fun showAdAndRetry() {
+        if (failCountForAd % 2 == 0 && mInterstitialAd != null) {
+            mInterstitialAd?.fullScreenContentCallback = object : FullScreenContentCallback() {
+                override fun onAdDismissedFullScreenContent() {
+                    mInterstitialAd = null
+                    loadInterstitialAd()
+                    setupLevel(currentLevel)
+                }
+            }
+            mInterstitialAd?.show(this)
+        } else {
+            setupLevel(currentLevel)
+        }
+    }
+
     private fun setupLevel(level: Int) {
         isLevelFailed = false
-        val difficulty = when (level) {
-            1 -> "EASY"
-            2 -> "MEDIUM"
-            3 -> "HARD"
-            4 -> "PRO"
-            else -> "EXPERT"
+        val difficulty = when {
+            level <= 3 -> "EASY"
+            level <= 10 -> "MEDIUM"
+            level <= 25 -> "HARD"
+            level <= 50 -> "PRO"
+            else -> "MASTER"
         }
         tvLevel.text = "LEVEL $level ($difficulty)"
         tvMessage.text = "हरे गोले (GO) से उंगली खींचकर EXIT तक ले जाएं"
         tvMessage.setTextColor(Color.parseColor("#94A3B8"))
         btnAction.visibility = View.INVISIBLE
         mazeGameView.loadLevel(level)
-    }
-
-    private fun showAdAndRetry() {
-        if (failCountForAd % 2 == 0) {
-            Toast.makeText(this, "Ad यहाँ दिखेगा (Try Again Ad Slot)", Toast.LENGTH_SHORT).show()
-        }
-        setupLevel(currentLevel)
     }
 
     private fun vibratePhone() {
@@ -140,17 +185,20 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
+        adView.pause()
         soundManager.stopBackgroundMusic()
     }
 
     override fun onResume() {
         super.onResume()
+        adView.resume()
         if (soundManager.isSoundEnabled) {
             soundManager.startBackgroundMusic()
         }
     }
 
     override fun onDestroy() {
+        adView.destroy()
         super.onDestroy()
         soundManager.release()
     }
