@@ -11,9 +11,19 @@ class SoundManager {
     var isSoundEnabled = true
     private var isMusicRunning = false
     private var musicThread: Thread? = null
-    private val toneGen = ToneGenerator(AudioManager.STREAM_MUSIC, 85)
+    private var toneGen: ToneGenerator? = null
 
-    // हल्का और सुकून देने वाला बैकग्राउंड म्यूजिक लूप
+    private fun getToneGenerator(): ToneGenerator? {
+        if (toneGen == null) {
+            try {
+                toneGen = ToneGenerator(AudioManager.STREAM_MUSIC, 75)
+            } catch (_: Throwable) {
+                toneGen = null
+            }
+        }
+        return toneGen
+    }
+
     fun startBackgroundMusic() {
         if (isMusicRunning || !isSoundEnabled) return
         isMusicRunning = true
@@ -21,11 +31,11 @@ class SoundManager {
             val notes = doubleArrayOf(261.63, 329.63, 392.00, 329.63, 293.66, 349.23, 440.00, 349.23)
             var index = 0
             while (isMusicRunning && isSoundEnabled) {
-                playSoftNote(notes[index % notes.size], 380, 0.08)
+                playSoftNote(notes[index % notes.size], 350, 0.06)
                 index++
                 try {
-                    Thread.sleep(420)
-                } catch (e: InterruptedException) {
+                    Thread.sleep(450)
+                } catch (_: InterruptedException) {
                     break
                 }
             }
@@ -39,35 +49,33 @@ class SoundManager {
         musicThread = null
     }
 
-    // टच करके आगे बढ़ने पर हल्की टोन
     fun playStepTone() {
         if (!isSoundEnabled) return
         try {
-            toneGen.startTone(ToneGenerator.TONE_PROP_BEEP, 25)
-        } catch (_: Exception) {}
+            getToneGenerator()?.startTone(ToneGenerator.TONE_PROP_BEEP, 20)
+        } catch (_: Throwable) {}
     }
 
-    // दीवार या बंद रास्ते से टकराने (Red Stop) पर अलर्ट टोन
     fun playCrashTone() {
         if (!isSoundEnabled) return
         Thread {
-            playSoftNote(150.0, 250, 0.35)
-            playSoftNote(110.0, 300, 0.35)
+            playSoftNote(150.0, 220, 0.30)
+            playSoftNote(110.0, 280, 0.30)
         }.start()
     }
 
-    // सही मुंह से बाहर निकलने (Level Win) पर जीत की धुन
     fun playWinTone() {
         if (!isSoundEnabled) return
         Thread {
-            playSoftNote(523.25, 120, 0.30) // C5
-            playSoftNote(659.25, 120, 0.30) // E5
-            playSoftNote(783.99, 150, 0.30) // G5
-            playSoftNote(1046.50, 300, 0.35) // C6
+            playSoftNote(523.25, 110, 0.25)
+            playSoftNote(659.25, 110, 0.25)
+            playSoftNote(783.99, 140, 0.25)
+            playSoftNote(1046.50, 260, 0.30)
         }.start()
     }
 
     private fun playSoftNote(freqHz: Double, durationMs: Int, volume: Double) {
+        var audioTrack: AudioTrack? = null
         try {
             val sampleRate = 22050
             val numSamples = (durationMs * sampleRate) / 1000
@@ -77,31 +85,45 @@ class SoundManager {
                 val envelope = if (i > numSamples - 400) (numSamples - i) / 400.0 else 1.0
                 samples[i] = (sin(angle) * Short.MAX_VALUE * volume * envelope).toInt().toShort()
             }
-            val audioTrack = AudioTrack(
+            val bufferSize = samples.size * 2
+            val minBuffer = AudioTrack.getMinBufferSize(
+                sampleRate,
+                AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+            )
+            if (bufferSize < minBuffer) return
+
+            audioTrack = AudioTrack(
                 AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_GAME)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .setContentType(AudioFormat.CONTENT_TYPE_MUSIC)
                     .build(),
                 AudioFormat.Builder()
                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                     .setSampleRate(sampleRate)
                     .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                     .build(),
-                samples.size * 2,
+                bufferSize,
                 AudioTrack.MODE_STATIC,
                 AudioManager.AUDIO_SESSION_ID_GENERATE
             )
             audioTrack.write(samples, 0, samples.size)
             audioTrack.play()
             Thread.sleep(durationMs.toLong())
-            audioTrack.release()
-        } catch (_: Exception) {}
+        } catch (_: Throwable) {
+        } finally {
+            try {
+                audioTrack?.stop()
+                audioTrack?.release()
+            } catch (_: Throwable) {}
+        }
     }
 
     fun release() {
         stopBackgroundMusic()
         try {
-            toneGen.release()
-        } catch (_: Exception) {}
+            toneGen?.release()
+            toneGen = null
+        } catch (_: Throwable) {}
     }
 }
