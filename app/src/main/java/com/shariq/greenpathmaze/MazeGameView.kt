@@ -5,8 +5,10 @@ import android.graphics.*
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
-import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.sin
 import kotlin.random.Random
 
 class MazeGameView @JvmOverloads constructor(
@@ -23,16 +25,30 @@ class MazeGameView @JvmOverloads constructor(
 
     private var gridRows = 7
     private var gridCols = 7
-    // 0 = रास्ता, 1 = दीवार, 2 = शुरुआत (GO), 3 = सही EXIT, 4 = छिपा हुआ बंद रास्ता (बिना X क्रॉस के)
     private var mazeGrid: Array<IntArray> = emptyArray()
 
     private var cellSize = 0f
     private var offsetX = 0f
     private var offsetY = 0f
 
+    // जॉयस्टिक (नीचे वाला गोल कंट्रोल पैड)
+    private var joyCenterX = 0f
+    private var joyCenterY = 0f
+    private var joyOuterRadius = 0f
+    private var joyKnobX = 0f
+    private var joyKnobY = 0f
+    private var joyKnobRadius = 0f
+    private var isJoystickActive = false
+
+    // हरी लाइन के सिर की वर्तमान पोजीशन (Head Position)
+    private var headX = 0f
+    private var headY = 0f
+    private var dirX = 0f
+    private var dirY = 0f
+    private var speedMultiplier = 0f
+
     private val drawnPath = Path()
     private val points = mutableListOf<PointF>()
-    private var isDrawing = false
     private var isCrashed = false
     private var isWon = false
     private var lastGridPos: Pair<Int, Int>? = null
@@ -56,6 +72,10 @@ class MazeGameView @JvmOverloads constructor(
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
+    private val headDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#4ADE80")
+        style = Paint.Style.FILL
+    }
     private val startPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#22C55E")
         style = Paint.Style.FILL
@@ -69,33 +89,60 @@ class MazeGameView @JvmOverloads constructor(
         textAlign = Paint.Align.CENTER
         typeface = Typeface.DEFAULT_BOLD
     }
+    private val joyBasePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#1E293B")
+        style = Paint.Style.FILL
+    }
+    private val joyRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#38BDF8")
+        style = Paint.Style.STROKE
+        strokeWidth = 6f
+    }
+    private val joyKnobPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#22C55E")
+        style = Paint.Style.FILL
+    }
+
+    private val gameLoop = object : Runnable {
+        override fun run() {
+            if (!isCrashed && !isWon && isJoystickActive && speedMultiplier > 0.12f) {
+                moveHeadStep()
+            }
+            postDelayed(this, 16)
+        }
+    }
+
+    init {
+        post(gameLoop)
+    }
 
     fun loadLevel(level: Int) {
-        isDrawing = false
+        isJoystickActive = false
         isCrashed = false
         isWon = false
+        dirX = 0f
+        dirY = 0f
+        speedMultiplier = 0f
         points.clear()
         drawnPath.reset()
         lastGridPos = null
         linePaint.color = Color.parseColor("#22C55E")
+        headDotPaint.color = Color.parseColor("#4ADE80")
 
-        // लेवल के हिसाब से भूलभुलैया का आकार (Size) बढ़ता जाएगा (7x7 से लेकर 19x19 तक)
         val size = when {
             level <= 2 -> 7
             level <= 5 -> 9
             level <= 10 -> 11
             level <= 20 -> 13
-            level <= 35 -> 15
-            level <= 60 -> 17
-            else -> 19
+            else -> 15
         }
         gridRows = size
         gridCols = size
         mazeGrid = generateProceduralMaze(size, size, level)
+        recalculateDimensions()
         invalidate()
     }
 
-    // हर लेवल के लिए अपने आप नया और अनूठा Maze बनाने वाला इंजन
     private fun generateProceduralMaze(rows: Int, cols: Int, level: Int): Array<IntArray> {
         val grid = Array(rows) { IntArray(cols) { 1 } }
         val rng = Random(level * 9973 + 12345)
@@ -113,15 +160,11 @@ class MazeGameView @JvmOverloads constructor(
             }
         }
 
-        // (1, 1) से रास्ता बनाना शुरू करें
         carve(1, 1)
-        grid[1][1] = 2 // GO (शुरुआत)
-
-        // सही EXIT को निचले-दाएं कोने के पास खोलें
+        grid[1][1] = 2
         grid[rows - 2][cols - 2] = 0
-        grid[rows - 2][cols - 1] = 3 // EXIT
+        grid[rows - 2][cols - 1] = 3
 
-        // लेवल बढ़ने के साथ नकली बंद रास्ते (Hidden Dead-End Traps) जोड़ें
         val trapCount = minOf(level / 2 + 1, (rows * cols) / 14)
         var addedTraps = 0
         var attempts = 0
@@ -130,15 +173,13 @@ class MazeGameView @JvmOverloads constructor(
             val r = rng.nextInt(1, rows - 1)
             val c = rng.nextInt(1, cols - 1)
             if (grid[r][c] == 0 && !(r == 1 && c == 1) && !(r == rows - 2 && c == cols - 2)) {
-                // चेक करें कि यह सेल किसी गली का आखिरी सिरा (Dead End) हो, ताकि मुख्य रास्ता ब्लॉक न हो
                 var openNeighbors = 0
                 if (grid[r - 1][c] in listOf(0, 2, 3)) openNeighbors++
                 if (grid[r + 1][c] in listOf(0, 2, 3)) openNeighbors++
                 if (grid[r][c - 1] in listOf(0, 2, 3)) openNeighbors++
                 if (grid[r][c + 1] in listOf(0, 2, 3)) openNeighbors++
-
                 if (openNeighbors == 1) {
-                    grid[r][c] = 4 // बिना X क्रॉस के छिपा हुआ बंद रास्ता
+                    grid[r][c] = 4
                     addedTraps++
                 }
             }
@@ -152,19 +193,42 @@ class MazeGameView @JvmOverloads constructor(
 
     private fun recalculateDimensions() {
         if (width == 0 || height == 0 || gridCols == 0 || gridRows == 0) return
+
+        // ऊपर 66% हिस्से में Maze और नीचे 34% हिस्से में गोल कंट्रोल सर्कल
+        val mazeAreaHeight = height * 0.65f
         val maxCellW = width.toFloat() / gridCols
-        val maxCellH = height.toFloat() / gridRows
+        val maxCellH = mazeAreaHeight / gridRows
         cellSize = minOf(maxCellW, maxCellH)
         offsetX = (width - cellSize * gridCols) / 2f
-        offsetY = (height - cellSize * gridRows) / 2f
-        linePaint.strokeWidth = cellSize * 0.36f
+        offsetY = (mazeAreaHeight - cellSize * gridRows) / 2f
+
+        linePaint.strokeWidth = cellSize * 0.34f
         textPaint.textSize = cellSize * 0.28f
+
+        // जॉयस्टिक की पोजीशन (नीचे बीच में)
+        joyCenterX = width / 2f
+        joyCenterY = mazeAreaHeight + (height - mazeAreaHeight) * 0.50f
+        joyOuterRadius = minOf(width * 0.24f, (height - mazeAreaHeight) * 0.42f)
+        joyKnobRadius = joyOuterRadius * 0.42f
+        if (!isJoystickActive) {
+            joyKnobX = joyCenterX
+            joyKnobY = joyCenterY
+        }
+
+        // अगर लाइन अभी शुरू नहीं हुई है तो GO गोले के केंद्र से सेट करें
+        if (points.isEmpty()) {
+            headX = offsetX + 1 * cellSize + cellSize / 2f
+            headY = offsetY + 1 * cellSize + cellSize / 2f
+            points.add(PointF(headX, headY))
+            drawnPath.reset()
+            drawnPath.moveTo(headX, headY)
+            lastGridPos = Pair(1, 1)
+        }
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (mazeGrid.isEmpty()) return
-        recalculateDimensions()
 
         for (r in 0 until gridRows) {
             for (c in 0 until gridCols) {
@@ -196,9 +260,67 @@ class MazeGameView @JvmOverloads constructor(
             }
         }
 
+        // खींची गई हरी/लाल लाइन और आगे बढ़ने वाला चमकदार बिंदु
         if (points.isNotEmpty()) {
             canvas.drawPath(drawnPath, linePaint)
+            canvas.drawCircle(headX, headY, cellSize * 0.22f, headDotPaint)
         }
+
+        // नीचे वाला गोल कंट्रोल सर्कल (Joystick)
+        canvas.drawCircle(joyCenterX, joyCenterY, joyOuterRadius, joyBasePaint)
+        canvas.drawCircle(joyCenterX, joyCenterY, joyOuterRadius, joyRingPaint)
+        canvas.drawCircle(joyKnobX, joyKnobY, joyKnobRadius, joyKnobPaint)
+
+        val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#94A3B8")
+            textSize = 30f
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText("यहाँ उंगली घुमाकर लाइन चलाएं", joyCenterX, joyCenterY + joyOuterRadius + 38f, hintPaint)
+    }
+
+    private fun moveHeadStep() {
+        val stepPx = (cellSize * 0.085f) * speedMultiplier
+        val nextX = headX + dirX * stepPx
+        val nextY = headY + dirY * stepPx
+
+        val col = ((nextX - offsetX) / cellSize).toInt()
+        val row = ((nextY - offsetY) / cellSize).toInt()
+
+        if (row !in 0 until gridRows || col !in 0 until gridCols) {
+            triggerCrash()
+            return
+        }
+
+        val cellType = mazeGrid[row][col]
+        if (cellType == 1 || cellType == 4) {
+            headX = nextX
+            headY = nextY
+            points.add(PointF(headX, headY))
+            drawnPath.lineTo(headX, headY)
+            triggerCrash()
+            return
+        }
+
+        headX = nextX
+        headY = nextY
+        points.add(PointF(headX, headY))
+        drawnPath.lineTo(headX, headY)
+
+        if (lastGridPos != Pair(row, col)) {
+            lastGridPos = Pair(row, col)
+            listener?.onStepMove()
+        }
+
+        if (cellType == 3) {
+            isJoystickActive = false
+            isWon = true
+            invalidate()
+            listener?.onGameWin()
+            return
+        }
+
+        invalidate()
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -206,86 +328,60 @@ class MazeGameView @JvmOverloads constructor(
 
         val x = event.x
         val y = event.y
-        val col = ((x - offsetX) / cellSize).toInt()
-        val row = ((y - offsetY) / cellSize).toInt()
-
-        if (row !in 0 until gridRows || col !in 0 until gridCols) {
-            if (isDrawing) triggerCrash()
-            return true
-        }
-
-        val cellType = mazeGrid[row][col]
-        val centerX = offsetX + col * cellSize + cellSize / 2f
-        val centerY = offsetY + row * cellSize + cellSize / 2f
+        val dx = x - joyCenterX
+        val dy = y - joyCenterY
+        val dist = hypot(dx, dy)
 
         when (event.action) {
             MotionEvent.ACTION_DOWN -> {
-                if (cellType == 2 && points.isEmpty()) {
-                    isDrawing = true
-                    points.add(PointF(centerX, centerY))
-                    drawnPath.moveTo(centerX, centerY)
-                    lastGridPos = Pair(row, col)
-                    listener?.onStepMove()
-                    invalidate()
-                } else if (points.isNotEmpty()) {
-                    val last = points.last()
-                    if (hypot(x - last.x, y - last.y) < cellSize * 1.15f) {
-                        isDrawing = true
-                    }
+                if (dist <= joyOuterRadius * 1.4f) {
+                    isJoystickActive = true
+                    updateJoystick(dx, dy, dist)
                 }
             }
-
             MotionEvent.ACTION_MOVE -> {
-                if (!isDrawing) return true
-
-                if (cellType == 1 || cellType == 4) {
-                    points.add(PointF(x, y))
-                    drawnPath.lineTo(x, y)
-                    triggerCrash()
-                    return true
-                }
-
-                lastGridPos?.let { (prevR, prevC) ->
-                    if (abs(row - prevR) > 1 || abs(col - prevC) > 1) {
-                        triggerCrash()
-                        return true
-                    }
-                }
-
-                if (cellType == 3) {
-                    points.add(PointF(centerX, centerY))
-                    drawnPath.lineTo(centerX, centerY)
-                    isDrawing = false
-                    isWon = true
-                    invalidate()
-                    listener?.onGameWin()
-                    return true
-                }
-
-                val last = points.last()
-                if (hypot(x - last.x, y - last.y) > cellSize * 0.14f) {
-                    points.add(PointF(x, y))
-                    drawnPath.lineTo(x, y)
-                    if (lastGridPos != Pair(row, col)) {
-                        lastGridPos = Pair(row, col)
-                        listener?.onStepMove()
-                    }
-                    invalidate()
+                if (isJoystickActive) {
+                    updateJoystick(dx, dy, dist)
                 }
             }
-
-            MotionEvent.ACTION_UP -> {
-                isDrawing = false
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                isJoystickActive = false
+                joyKnobX = joyCenterX
+                joyKnobY = joyCenterY
+                speedMultiplier = 0f
+                invalidate()
             }
         }
         return true
     }
 
+    private fun updateJoystick(dx: Float, dy: Float, dist: Float) {
+        val maxDist = joyOuterRadius * 0.85f
+        val clampedDist = minOf(dist, maxDist)
+        val angle = atan2(dy, dx)
+
+        joyKnobX = joyCenterX + cos(angle) * clampedDist
+        joyKnobY = joyCenterY + sin(angle) * clampedDist
+
+        dirX = cos(angle)
+        dirY = sin(angle)
+        speedMultiplier = (clampedDist / maxDist).coerceIn(0f, 1f)
+        invalidate()
+    }
+
     private fun triggerCrash() {
-        isDrawing = false
+        isJoystickActive = false
         isCrashed = true
+        joyKnobX = joyCenterX
+        joyKnobY = joyCenterY
         linePaint.color = Color.parseColor("#EF4444")
+        headDotPaint.color = Color.parseColor("#EF4444")
         invalidate()
         listener?.onGameCrash()
+    }
+
+    override fun onDetachedFromWindow() {
+        removeCallbacks(gameLoop)
+        super.onDetachedFromWindow()
     }
 }
