@@ -9,6 +9,7 @@ import android.os.Vibrator
 import android.view.View
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.RelativeLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
@@ -25,16 +26,19 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var mazeGameView: MazeGameView
     private lateinit var tvLevel: TextView
-    private lateinit var tvMessage: TextView
-    private lateinit var btnAction: Button
     private lateinit var btnSound: Button
     private lateinit var btnReset: Button
+    private lateinit var popupOverlay: RelativeLayout
+    private lateinit var tvPopupIcon: TextView
+    private lateinit var tvPopupTitle: TextView
+    private lateinit var tvPopupDesc: TextView
+    private lateinit var btnPopupAction: Button
     private var adView: AdView? = null
 
     private val soundManager = SoundManager()
     private var currentLevel = 1
     private var isLevelFailed = false
-    private var failCountForAd = 0
+    private var actionCountForAd = 0
     private var mInterstitialAd: InterstitialAd? = null
 
     private val BANNER_AD_ID = "ca-app-pub-2409721516385584/5770524667"
@@ -50,15 +54,17 @@ class MainActivity : AppCompatActivity() {
 
             mazeGameView = findViewById(R.id.mazeGameView)
             tvLevel = findViewById(R.id.tvLevel)
-            tvMessage = findViewById(R.id.tvMessage)
-            btnAction = findViewById(R.id.btnAction)
             btnSound = findViewById(R.id.btnSound)
             btnReset = findViewById(R.id.btnReset)
+            popupOverlay = findViewById(R.id.popupOverlay)
+            tvPopupIcon = findViewById(R.id.tvPopupIcon)
+            tvPopupTitle = findViewById(R.id.tvPopupTitle)
+            tvPopupDesc = findViewById(R.id.tvPopupDesc)
+            btnPopupAction = findViewById(R.id.btnPopupAction)
             val adContainer = findViewById<FrameLayout>(R.id.adContainer)
 
             MobileAds.initialize(this) {}
 
-            // कोड के अंदर से सुरक्षित तरीके से Banner Ad सेट और लोड करें
             adView = AdView(this).apply {
                 setAdSize(AdSize.BANNER)
                 adUnitId = BANNER_AD_ID
@@ -67,7 +73,6 @@ class MainActivity : AppCompatActivity() {
             adView?.loadAd(AdRequest.Builder().build())
 
             loadInterstitialAd()
-
             setupLevel(currentLevel)
             soundManager.startBackgroundMusic()
 
@@ -86,14 +91,20 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            btnAction.setOnClickListener {
-                if (isLevelFailed) {
-                    showAdAndRetry()
-                } else {
-                    currentLevel++
-                    prefs.edit().putInt("saved_level", currentLevel).apply()
-                    setupLevel(currentLevel)
+            // बड़े पॉपअप के बटन पर क्लिक करने पर Ad चलेगा और फिर Retry / Next Level होगा
+            btnPopupAction.setOnClickListener {
+                popupOverlay.visibility = View.GONE
+                actionCountForAd++
+                val nextAction = {
+                    if (isLevelFailed) {
+                        setupLevel(currentLevel)
+                    } else {
+                        currentLevel++
+                        prefs.edit().putInt("saved_level", currentLevel).apply()
+                        setupLevel(currentLevel)
+                    }
                 }
+                showAdAndProceed(nextAction)
             }
 
             mazeGameView.listener = object : MazeGameView.GameListener {
@@ -103,28 +114,29 @@ class MainActivity : AppCompatActivity() {
 
                 override fun onGameCrash() {
                     isLevelFailed = true
-                    failCountForAd++
                     soundManager.playCrashTone()
                     vibratePhone()
 
-                    tvMessage.text = "❌ रास्ता बंद है या दीवार से टकरा गए!"
-                    tvMessage.setTextColor(Color.parseColor("#EF4444"))
-
-                    btnAction.text = "🔄 Try Again"
-                    btnAction.setBackgroundColor(Color.parseColor("#EF4444"))
-                    btnAction.visibility = View.VISIBLE
+                    tvPopupIcon.text = "🛑"
+                    tvPopupTitle.text = "रास्ता बंद है!"
+                    tvPopupTitle.setTextColor(Color.parseColor("#EF4444"))
+                    tvPopupDesc.text = "दीवार या बंद गली से टकराने पर लाइन लाल हो गई।"
+                    btnPopupAction.text = "🔄 TRY AGAIN"
+                    btnPopupAction.setBackgroundColor(Color.parseColor("#EF4444"))
+                    popupOverlay.visibility = View.VISIBLE
                 }
 
                 override fun onGameWin() {
                     isLevelFailed = false
                     soundManager.playWinTone()
 
-                    tvMessage.text = "🎉 शानदार! आपने सही मुंह से रास्ता निकाल लिया!"
-                    tvMessage.setTextColor(Color.parseColor("#22C55E"))
-
-                    btnAction.text = "Next Level ➡️"
-                    btnAction.setBackgroundColor(Color.parseColor("#22C55E"))
-                    btnAction.visibility = View.VISIBLE
+                    tvPopupIcon.text = "🏆"
+                    tvPopupTitle.text = "LEVEL $currentLevel पूरा हुआ!"
+                    tvPopupTitle.setTextColor(Color.parseColor("#22C55E"))
+                    tvPopupDesc.text = "शानदार! आपने सही रास्ते से EXIT ढूंढ लिया।"
+                    btnPopupAction.text = "NEXT LEVEL ➡️"
+                    btnPopupAction.setBackgroundColor(Color.parseColor("#22C55E"))
+                    popupOverlay.visibility = View.VISIBLE
                 }
             }
         } catch (e: Throwable) {
@@ -151,23 +163,24 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
-    private fun showAdAndRetry() {
-        if (failCountForAd % 2 == 0 && mInterstitialAd != null) {
+    private fun showAdAndProceed(onComplete: () -> Unit) {
+        if (actionCountForAd % 2 == 0 && mInterstitialAd != null) {
             mInterstitialAd?.fullScreenContentCallback = object : FullScreenContentCallback() {
                 override fun onAdDismissedFullScreenContent() {
                     mInterstitialAd = null
                     loadInterstitialAd()
-                    setupLevel(currentLevel)
+                    onComplete()
                 }
             }
             mInterstitialAd?.show(this)
         } else {
-            setupLevel(currentLevel)
+            onComplete()
         }
     }
 
     private fun setupLevel(level: Int) {
         isLevelFailed = false
+        popupOverlay.visibility = View.GONE
         val difficulty = when {
             level <= 3 -> "EASY"
             level <= 10 -> "MEDIUM"
@@ -176,9 +189,6 @@ class MainActivity : AppCompatActivity() {
             else -> "MASTER"
         }
         tvLevel.text = "LEVEL $level ($difficulty)"
-        tvMessage.text = "हरे गोले (GO) से उंगली खींचकर EXIT तक ले जाएं"
-        tvMessage.setTextColor(Color.parseColor("#94A3B8"))
-        btnAction.visibility = View.INVISIBLE
         mazeGameView.loadLevel(level)
     }
 
